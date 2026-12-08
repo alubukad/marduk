@@ -22,6 +22,7 @@ enum Operator {
     OpenParanthesis,
     ClosingParanthesis,
     Dot,
+    Comma,
     BiggerThan,
     BiggerOrEqual,
     LessThan,
@@ -46,6 +47,7 @@ pub struct Lexer {
     chars: Vec<char>,
     text_len: usize,
     offset: usize,
+    skipped_chars: Vec<char>,
 }
 
 impl Lexer {
@@ -56,6 +58,7 @@ impl Lexer {
             chars,
             text_len: text.len(),
             offset: 0,
+            skipped_chars: vec![' ', '\n'],
         })
     }
 
@@ -63,14 +66,15 @@ impl Lexer {
         let mut tokens = Vec::with_capacity(10);
 
         while self.offset < self.text_len {
+            let ch = self.chars[self.offset];
             // If the character is empty space then skip it.
-            if self.chars[self.offset] == ' ' {
+            if ch == ' ' || ch == '\n' {
                 self.offset += 1;
                 continue;
             }
 
             let token = match self.chars[self.offset] {
-                '.' | '(' | ')' | '>' | '<' | '=' => self.parse_operator()?,
+                '.' | '(' | ')' | '>' | '<' | '=' | ',' => self.parse_operator()?,
                 _ => self.parse_word_or_keyword(),
             };
 
@@ -86,7 +90,8 @@ impl Lexer {
     fn parse_word_or_keyword(&mut self) -> Token {
         let mut word_chs = Vec::with_capacity(20);
 
-        while self.offset < self.text_len && self.chars[self.offset] != ' ' {
+        while self.offset < self.text_len && !self.skipped_chars.contains(&self.chars[self.offset])
+        {
             word_chs.push(self.chars[self.offset]);
             self.offset += 1;
         }
@@ -117,6 +122,7 @@ impl Lexer {
             ')' => Token::Operator(Operator::ClosingParanthesis),
             '=' => Token::Operator(Operator::Equals),
             '>' => Token::Operator(Operator::BiggerThan),
+            ',' => Token::Operator(Operator::Comma),
             '<' => Token::Operator(Operator::LessThan),
             //TODO: Add LessOrEqual and BiggerOrEqual operators
             _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
@@ -149,6 +155,23 @@ mod tests {
         let result = lexer.tokenize().unwrap();
 
         assert_eq!(vec![Token::Eof], result);
+    }
+
+    #[test]
+    fn test_keyword_followed_by_word_and_newline_characters() {
+        let query = "GET\ncpu\n";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let result = lexer.tokenize().unwrap();
+
+        assert_eq!(
+            vec![
+                Token::Keyword(Keyword::Get),
+                Token::Word("cpu".to_string()),
+                Token::Eof
+            ],
+            result
+        );
     }
 
     #[test]
@@ -200,6 +223,32 @@ mod tests {
             vec![
                 Token::Keyword(Keyword::Get),
                 Token::Word("cpu".to_string()),
+                Token::Eof
+            ],
+            result
+        );
+    }
+
+    #[test]
+    fn test_parse_get_with_namespace_fields() {
+        let query = "GET cpu(usage, name, cores.id)";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let result = lexer.tokenize().unwrap();
+
+        assert_eq!(
+            vec![
+                Token::Keyword(Keyword::Get),
+                Token::Word("cpu".to_string()),
+                Token::Operator(Operator::OpenParanthesis),
+                Token::Word("usage".to_string()),
+                Token::Operator(Operator::Comma),
+                Token::Word("name".to_string()),
+                Token::Operator(Operator::Comma),
+                Token::Word("cores".to_string()),
+                Token::Operator(Operator::Dot),
+                Token::Word("id".to_string()),
+                Token::Operator(Operator::ClosingParanthesis),
                 Token::Eof
             ],
             result
