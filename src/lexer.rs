@@ -1,9 +1,5 @@
-/*
- *
- * Example Query: GET cpu(usage, name, cores.id) WHERE usage > 90 AND name is 'blabla' SORT BY id FOR EVERY 10 SECONDS
- * GB MB Kb Gbps Mbps, hours etc. can be a unit
- *
- * */
+use phf::{Set, phf_set};
+
 #[derive(Debug, PartialEq, Eq)]
 enum Keyword {
     Get,
@@ -43,6 +39,16 @@ enum LexerError {
     UnexpectedCharacter(usize),
 }
 
+const MQL_OPERATORS: Set<&'static str> = phf_set! {
+    ".",
+    "(",
+    ")",
+    ">",
+    "<",
+    "=",
+    ","
+};
+
 pub struct Lexer {
     chars: Vec<char>,
     text_len: usize,
@@ -75,7 +81,8 @@ impl Lexer {
 
             let token = match self.chars[self.offset] {
                 '.' | '(' | ')' | '>' | '<' | '=' | ',' => self.parse_operator()?,
-                _ => self.parse_word_or_keyword(),
+                'a'..='z' | 'A'..='Z' => self.parse_word_or_keyword(),
+                _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
             };
 
             tokens.push(token);
@@ -90,7 +97,9 @@ impl Lexer {
     fn parse_word_or_keyword(&mut self) -> Token {
         let mut word_chs = Vec::with_capacity(20);
 
-        while self.offset < self.text_len && !self.skipped_chars.contains(&self.chars[self.offset])
+        while self.offset < self.text_len
+            && !MQL_OPERATORS.contains(&self.chars[self.offset].to_string())
+            && !self.skipped_chars.contains(&self.chars[self.offset])
         {
             word_chs.push(self.chars[self.offset]);
             self.offset += 1;
@@ -127,6 +136,7 @@ impl Lexer {
             //TODO: Add LessOrEqual and BiggerOrEqual operators
             _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
         };
+
         self.offset += 1;
 
         Ok(token)

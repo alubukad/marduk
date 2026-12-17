@@ -1,1 +1,7 @@
-GET process(id, name) PICK id = 5 AND name LIKE 'mar*' ASC_ORDERING FOR id DESC_ORDERING FOR name ONLY_TOP 5
+GET cpu(usage, name, cores.id) WHERE usage > 90 AND name is 'blabla' SORT BY id FOR EVERY 10 SECONDS
+
+/*
+ *
+ * GB MB Kb Gbps Mbps, hours etc. can be a unit
+ *
+ * */
