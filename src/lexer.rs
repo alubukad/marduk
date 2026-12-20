@@ -1,7 +1,9 @@
+//TODO: ADD A TEST FOR CHECKING IF FLOATING POINT NUMBER FAILS  PARSING IN CASE OF MULTIPLE DOTS
+
 use phf::{Set, phf_set};
 
 #[derive(Debug, PartialEq, Eq)]
-enum Keyword {
+pub enum Keyword {
     Get,
     Where,
     And,
@@ -14,7 +16,7 @@ enum Keyword {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Operator {
+pub enum Operator {
     OpenParanthesis,
     ClosingParanthesis,
     Dot,
@@ -23,11 +25,13 @@ enum Operator {
     BiggerOrEqual,
     LessThan,
     LessOrEqual,
+    Dash,
     Equals,
+    Percent,
 }
 
 #[derive(Debug, PartialEq)]
-enum Token {
+pub enum Token {
     Keyword(Keyword),
     Word(String),
     Operator(Operator),
@@ -38,19 +42,28 @@ enum Token {
 }
 
 #[derive(Debug)]
-enum LexerError {
+pub enum LexerError {
     UnexpectedCharacter(usize),
     UnclosedString,
+    ParsingError,
+    InvalidFloatingPointNumber(usize),
+}
+
+enum NumberVariant {
+    Integer(i32),
+    Double(f32),
 }
 
 const MQL_OPERATORS: Set<&'static str> = phf_set! {
     ".",
     "(",
     ")",
+    "-",
     ">",
     "<",
     "=",
-    ","
+    ",",
+    "%",
 };
 
 pub struct Lexer {
@@ -84,9 +97,11 @@ impl Lexer {
             }
 
             let token = match self.chars[self.offset] {
-                '.' | '(' | ')' | '>' | '<' | '=' | ',' => self.parse_operator()?,
+                '.' | '(' | ')' | '=' | ',' | '%' => self.parse_operator()?,
+                '>' | '<' => self.parse_less_or_bigger_than_operator()?,
+                '-' => self.parse_dash_operator_or_number()?,
                 '"' | '\'' => self.parse_string()?,
-                '0'..='9' => self.parse_number(),
+                '0'..='9' => self.parse_number_token()?,
                 'a'..='z' | 'A'..='Z' => self.parse_word_or_keyword(),
                 _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
             };
@@ -138,7 +153,9 @@ impl Lexer {
             '=' => Token::Operator(Operator::Equals),
             '>' => Token::Operator(Operator::BiggerThan),
             ',' => Token::Operator(Operator::Comma),
+            '-' => Token::Operator(Operator::Dash),
             '<' => Token::Operator(Operator::LessThan),
+            '%' => Token::Operator(Operator::Percent),
             //TODO: Add LessOrEqual and BiggerOrEqual operators
             _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
         };
@@ -146,6 +163,31 @@ impl Lexer {
         self.offset += 1;
 
         Ok(token)
+    }
+
+    fn parse_less_or_bigger_than_operator(&mut self) -> Result<Token, LexerError> {
+        let op_ch = self.chars[self.offset];
+
+        if self.offset < self.text_len - 1 && self.chars[self.offset + 1] == '=' {
+            let op_token = match op_ch {
+                '>' => Token::Operator(Operator::BiggerOrEqual),
+                '<' => Token::Operator(Operator::LessOrEqual),
+                _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
+            };
+
+            self.offset += 2;
+
+            Ok(op_token)
+        } else {
+            let op_token = match op_ch {
+                '>' => Token::Operator(Operator::BiggerThan),
+                '<' => Token::Operator(Operator::LessThan),
+                _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
+            };
+            self.offset += 1;
+
+            Ok(op_token)
+        }
     }
 
     fn parse_string(&mut self) -> Result<Token, LexerError> {
@@ -172,6 +214,70 @@ impl Lexer {
             return Ok(Token::String(string));
         } else {
             return Err(LexerError::UnclosedString);
+        }
+    }
+
+    fn parse_dash_operator_or_number(&mut self) -> Result<Token, LexerError> {
+        if self.offset < self.text_len - 1
+            && self.chars[self.offset + 1] >= '0'
+            && self.chars[self.offset + 1] <= '9'
+        {
+            //The current character is "-" so we should skip it to parse the number.
+            self.offset += 1;
+
+            self.parse_number_variant().map(|variant| match variant {
+                NumberVariant::Integer(int) => Token::Integer(-int),
+                NumberVariant::Double(double) => Token::Double(-double),
+            })
+        } else {
+            self.offset += 1;
+            Ok(Token::Operator(Operator::Dash))
+        }
+    }
+
+    fn parse_number_token(&mut self) -> Result<Token, LexerError> {
+        self.parse_number_variant().map(|variant| match variant {
+            NumberVariant::Integer(int) => Token::Integer(int),
+            NumberVariant::Double(double) => Token::Double(double),
+        })
+    }
+
+    fn parse_number_variant(&mut self) -> Result<NumberVariant, LexerError> {
+        let mut number_chs = Vec::with_capacity(10);
+        let mut floating_point_number = false;
+
+        while self.offset < self.text_len && !self.skipped_chars.contains(&self.chars[self.offset])
+        {
+            let ch = self.chars[self.offset];
+
+            if ch >= '0' && ch <= '9' {
+                number_chs.push(ch);
+                self.offset += 1;
+            }
+
+            if ch == '.' && floating_point_number {
+                return Err(LexerError::InvalidFloatingPointNumber(self.offset));
+            }
+
+            if ch == '.' {
+                floating_point_number = true;
+                number_chs.push('.');
+                self.offset += 1;
+            }
+        }
+
+        let num_str: String = number_chs.iter().collect();
+
+        if floating_point_number {
+            num_str
+                .parse()
+                .map(|num| NumberVariant::Double(num))
+                .map_err(|_| LexerError::ParsingError)
+        } else {
+            num_str
+                .parse()
+                .map(|num| NumberVariant::Integer(num))
+                .map_err(|_| LexerError::ParsingError)
         }
     }
 }
@@ -244,6 +350,26 @@ mod tests {
         let result = lexer.tokenize().unwrap();
 
         assert_eq!(vec![Token::Integer(-123), Token::Eof], result);
+    }
+
+    #[test]
+    fn test_parse_positive_floating_point_number() {
+        let query = "123.456";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let result = lexer.tokenize().unwrap();
+
+        assert_eq!(vec![Token::Double(123.456), Token::Eof], result);
+    }
+
+    #[test]
+    fn test_parse_negative_floating_point_number() {
+        let query = "-123.456";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let result = lexer.tokenize().unwrap();
+
+        assert_eq!(vec![Token::Double(-123.456), Token::Eof], result);
     }
 
     #[test]
@@ -413,5 +539,9 @@ mod tests {
         test_operator_parsing_open_paranthesis: "(" => Operator::OpenParanthesis,
         test_operator_parsing_closing_paranthesis: ")" => Operator::ClosingParanthesis,
         test_operator_parsing_dot: "." => Operator::Dot,
+        test_operator_parsing_dash: "-" => Operator::Dash,
+        test_operator_parsing_percent: "%" => Operator::Percent,
+        test_operator_parsing_less_or_equal: "<=" => Operator::LessOrEqual,
+        test_operator_parsing_bigger_or_equal: ">=" => Operator::BiggerOrEqual,
     }
 }

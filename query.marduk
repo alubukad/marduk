@@ -1,4 +1,4 @@
-GET cpu(usage, name, cores.id) WHERE usage > 90 AND name is 'blabla' SORT BY id FOR EVERY 10 SECONDS
+GET cpu(usage, name, cores.id) WHERE usage > 90 AND name = 'blabla' OR ratio <= 60.5% SORT BY id FOR EVERY 10 SECONDS
 
 /*
  *
