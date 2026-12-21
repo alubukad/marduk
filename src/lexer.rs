@@ -1,5 +1,3 @@
-//TODO: ADD A TEST FOR CHECKING IF FLOATING POINT NUMBER FAILS  PARSING IN CASE OF MULTIPLE DOTS
-
 use phf::{Set, phf_set};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -41,7 +39,7 @@ pub enum Token {
     Eof,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum LexerError {
     UnexpectedCharacter(usize),
     UnclosedString,
@@ -350,6 +348,16 @@ mod tests {
         let result = lexer.tokenize().unwrap();
 
         assert_eq!(vec![Token::Integer(-123), Token::Eof], result);
+    }
+
+    #[test]
+    fn test_invalid_floating_point_number_parsing() {
+        let query = "123.4.56";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let error = lexer.tokenize().err().unwrap();
+
+        assert_eq!(LexerError::InvalidFloatingPointNumber(5), error);
     }
 
     #[test]
