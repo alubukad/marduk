@@ -11,6 +11,12 @@ pub enum Keyword {
     By,
     For,
     Every,
+    Seconds,
+    Minutes,
+    Hours,
+    Days,
+    Months,
+    Years,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,16 +58,16 @@ enum NumberVariant {
     Double(f32),
 }
 
-const MQL_OPERATORS: Set<&'static str> = phf_set! {
-    ".",
-    "(",
-    ")",
-    "-",
-    ">",
-    "<",
-    "=",
-    ",",
-    "%",
+const MQL_OPERATORS: Set<char> = phf_set! {
+    '.',
+    '(',
+    ')',
+    '-',
+    '>',
+    '<',
+    '=',
+    ',',
+    '%',
 };
 
 pub struct Lexer {
@@ -117,7 +123,7 @@ impl Lexer {
         let mut word_chs = Vec::with_capacity(20);
 
         while self.offset < self.text_len
-            && !MQL_OPERATORS.contains(&self.chars[self.offset].to_string())
+            && !MQL_OPERATORS.contains(&self.chars[self.offset])
             && !self.skipped_chars.contains(&self.chars[self.offset])
         {
             word_chs.push(self.chars[self.offset]);
@@ -137,6 +143,12 @@ impl Lexer {
             "by" => Token::Keyword(Keyword::By),
             "for" => Token::Keyword(Keyword::For),
             "every" => Token::Keyword(Keyword::Every),
+            "seconds" => Token::Keyword(Keyword::Seconds),
+            "minutes" => Token::Keyword(Keyword::Minutes),
+            "hours" => Token::Keyword(Keyword::Hours),
+            "days" => Token::Keyword(Keyword::Days),
+            "months" => Token::Keyword(Keyword::Months),
+            "years" => Token::Keyword(Keyword::Years),
             _ => Token::Word(word),
         };
 
@@ -248,11 +260,6 @@ impl Lexer {
         {
             let ch = self.chars[self.offset];
 
-            if ch >= '0' && ch <= '9' {
-                number_chs.push(ch);
-                self.offset += 1;
-            }
-
             if ch == '.' && floating_point_number {
                 return Err(LexerError::InvalidFloatingPointNumber(self.offset));
             }
@@ -261,6 +268,19 @@ impl Lexer {
                 floating_point_number = true;
                 number_chs.push('.');
                 self.offset += 1;
+
+                continue;
+            }
+
+            if MQL_OPERATORS.contains(&self.chars[self.offset]) {
+                break;
+            }
+
+            if ch >= '0' && ch <= '9' {
+                number_chs.push(ch);
+                self.offset += 1;
+            } else {
+                return Err(LexerError::UnexpectedCharacter(self.offset));
             }
         }
 
@@ -351,6 +371,26 @@ mod tests {
     }
 
     #[test]
+    fn test_parsing_failure_positive_integer_due_to_invalid_character() {
+        let query = "12a3";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let error = lexer.tokenize().err().unwrap();
+
+        assert_eq!(LexerError::UnexpectedCharacter(2), error);
+    }
+
+    #[test]
+    fn test_parsing_failure_negative_integer_due_to_invalid_character() {
+        let query = "-12a3";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let error = lexer.tokenize().err().unwrap();
+
+        assert_eq!(LexerError::UnexpectedCharacter(3), error);
+    }
+
+    #[test]
     fn test_invalid_floating_point_number_parsing() {
         let query = "123.4.56";
         let mut lexer = Lexer::new(query).unwrap();
@@ -368,6 +408,26 @@ mod tests {
         let result = lexer.tokenize().unwrap();
 
         assert_eq!(vec![Token::Double(123.456), Token::Eof], result);
+    }
+
+    #[test]
+    fn test_parsing_failure_floating_point_number_due_to_invalid_character() {
+        let query = "12.1a3";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let error = lexer.tokenize().err().unwrap();
+
+        assert_eq!(LexerError::UnexpectedCharacter(4), error);
+    }
+
+    #[test]
+    fn test_parsing_failure_negative_floating_point_number_due_to_invalid_character() {
+        let query = "-12.1a3";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let error = lexer.tokenize().err().unwrap();
+
+        assert_eq!(LexerError::UnexpectedCharacter(5), error);
     }
 
     #[test]
@@ -495,6 +555,52 @@ mod tests {
         );
     }
 
+    #[test]
+    fn test_parser_get_with_fields_and_keywords() {
+        let query = "GET cpu(usage, name, cores.id) WHERE usage > 90 AND name = 'blabla' OR ratio <= 60.5% SORT BY id FOR EVERY 10 SECONDS";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        let result = lexer.tokenize().unwrap();
+
+        assert_eq!(
+            vec![
+                Token::Keyword(Keyword::Get),
+                Token::Word("cpu".to_string()),
+                Token::Operator(Operator::OpenParanthesis),
+                Token::Word("usage".to_string()),
+                Token::Operator(Operator::Comma),
+                Token::Word("name".to_string()),
+                Token::Operator(Operator::Comma),
+                Token::Word("cores".to_string()),
+                Token::Operator(Operator::Dot),
+                Token::Word("id".to_string()),
+                Token::Operator(Operator::ClosingParanthesis),
+                Token::Keyword(Keyword::Where),
+                Token::Word("usage".to_string()),
+                Token::Operator(Operator::BiggerThan),
+                Token::Integer(90),
+                Token::Keyword(Keyword::And),
+                Token::Word("name".to_string()),
+                Token::Operator(Operator::Equals),
+                Token::String("blabla".to_string()),
+                Token::Keyword(Keyword::Or),
+                Token::Word("ratio".to_string()),
+                Token::Operator(Operator::LessOrEqual),
+                Token::Double(60.5),
+                Token::Operator(Operator::Percent),
+                Token::Keyword(Keyword::Sort),
+                Token::Keyword(Keyword::By),
+                Token::Word("id".to_string()),
+                Token::Keyword(Keyword::For),
+                Token::Keyword(Keyword::Every),
+                Token::Integer(10),
+                Token::Keyword(Keyword::Seconds),
+                Token::Eof
+            ],
+            result
+        );
+    }
+
     // ----- MACRO BASED TESTS -----
     macro_rules! keyword_tests {
     ($($name:ident: $txt:expr => $expected:expr),* $(,)?) => {
@@ -538,6 +644,12 @@ mod tests {
         test_keyword_parsing_by: "by" => Keyword::By,
         test_keyword_parsing_for: "for" => Keyword::For,
         test_keyword_parsing_every: "every" => Keyword::Every,
+        test_keyword_parsing_seconds: "seconds" => Keyword::Seconds,
+        test_keyword_parsing_minutes: "minutes" => Keyword::Minutes,
+        test_keyword_parsing_hours: "hours" => Keyword::Hours,
+        test_keyword_parsing_days: "days" => Keyword::Days,
+        test_keyword_parsing_months: "months" => Keyword::Months,
+        test_keyword_parsing_years: "years" => Keyword::Years
     }
 
     operator_tests! {
