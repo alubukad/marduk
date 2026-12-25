@@ -89,9 +89,7 @@ impl Lexer {
         })
     }
 
-    pub fn tokenize(&mut self) -> Result<Vec<Token>, LexerError> {
-        let mut tokens = Vec::with_capacity(10);
-
+    pub fn tokenize(&mut self) -> Result<Token, LexerError> {
         while self.offset < self.text_len {
             let ch = self.chars[self.offset];
             // If the character is empty space then skip it.
@@ -110,13 +108,11 @@ impl Lexer {
                 _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
             };
 
-            tokens.push(token);
+            return Ok(token);
         }
 
-        // Add Eof token at the end to indicate the end of token generation.
-        tokens.push(Token::Eof);
-
-        Ok(tokens)
+        // Return Eof token at the end to indicate the end of token generation.
+        Ok(Token::Eof)
     }
 
     fn parse_word_or_keyword(&mut self) -> Token {
@@ -300,6 +296,20 @@ impl Lexer {
     }
 }
 
+impl Iterator for Lexer {
+    type Item = Result<Token, LexerError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let token_result = self.tokenize();
+
+        if let Ok(Token::Eof) = token_result {
+            None
+        } else {
+            Some(token_result)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,7 +321,7 @@ mod tests {
 
         let result = lexer.tokenize().unwrap();
 
-        assert_eq!(vec![Token::Eof], result);
+        assert_eq!(Token::Eof, result);
     }
 
     #[test]
@@ -321,7 +331,7 @@ mod tests {
 
         let result = lexer.tokenize().unwrap();
 
-        assert_eq!(vec![Token::Eof], result);
+        assert_eq!(Token::Eof, result);
     }
 
     #[test]
@@ -329,12 +339,11 @@ mod tests {
         let query = "\"hello world\"";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
         assert_eq!(
-            vec![Token::String("hello world".to_string()), Token::Eof],
-            result
+            Token::String("hello world".to_string()),
+            lexer.tokenize().unwrap()
         );
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -342,12 +351,11 @@ mod tests {
         let query = "'hello\nworld'";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
         assert_eq!(
-            vec![Token::String("hello\nworld".to_string()), Token::Eof],
-            result
+            Token::String("hello\nworld".to_string()),
+            lexer.tokenize().unwrap()
         );
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -355,9 +363,8 @@ mod tests {
         let query = "123";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(vec![Token::Integer(123), Token::Eof], result);
+        assert_eq!(Token::Integer(123), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -365,9 +372,8 @@ mod tests {
         let query = "-123";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(vec![Token::Integer(-123), Token::Eof], result);
+        assert_eq!(Token::Integer(-123), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -405,9 +411,8 @@ mod tests {
         let query = "123.456";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(vec![Token::Double(123.456), Token::Eof], result);
+        assert_eq!(Token::Double(123.456), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -435,9 +440,8 @@ mod tests {
         let query = "-123.456";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(vec![Token::Double(-123.456), Token::Eof], result);
+        assert_eq!(Token::Double(-123.456), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -445,16 +449,15 @@ mod tests {
         let query = "'hello world' \"hello world\"";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
         assert_eq!(
-            vec![
-                Token::String("hello world".to_string()),
-                Token::String("hello world".to_string()),
-                Token::Eof
-            ],
-            result
+            Token::String("hello world".to_string()),
+            lexer.tokenize().unwrap()
         );
+        assert_eq!(
+            Token::String("hello world".to_string()),
+            lexer.tokenize().unwrap()
+        );
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -462,16 +465,9 @@ mod tests {
         let query = "GET\ncpu\n";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(
-            vec![
-                Token::Keyword(Keyword::Get),
-                Token::Word("cpu".to_string()),
-                Token::Eof
-            ],
-            result
-        );
+        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -479,18 +475,11 @@ mod tests {
         let query = "GET where and not";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(
-            vec![
-                Token::Keyword(Keyword::Get),
-                Token::Keyword(Keyword::Where),
-                Token::Keyword(Keyword::And),
-                Token::Keyword(Keyword::Not),
-                Token::Eof
-            ],
-            result
-        );
+        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::Where), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::And), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::Not), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -498,18 +487,11 @@ mod tests {
         let query = "    GET    where and  not    ";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(
-            vec![
-                Token::Keyword(Keyword::Get),
-                Token::Keyword(Keyword::Where),
-                Token::Keyword(Keyword::And),
-                Token::Keyword(Keyword::Not),
-                Token::Eof
-            ],
-            result
-        );
+        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::Where), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::And), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::Not), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -517,16 +499,9 @@ mod tests {
         let query = "GET cpu";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
-        assert_eq!(
-            vec![
-                Token::Keyword(Keyword::Get),
-                Token::Word("cpu".to_string()),
-                Token::Eof
-            ],
-            result
-        );
+        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -534,25 +509,24 @@ mod tests {
         let query = "GET cpu(usage, name, cores.id)";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
+        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
         assert_eq!(
-            vec![
-                Token::Keyword(Keyword::Get),
-                Token::Word("cpu".to_string()),
-                Token::Operator(Operator::OpenParanthesis),
-                Token::Word("usage".to_string()),
-                Token::Operator(Operator::Comma),
-                Token::Word("name".to_string()),
-                Token::Operator(Operator::Comma),
-                Token::Word("cores".to_string()),
-                Token::Operator(Operator::Dot),
-                Token::Word("id".to_string()),
-                Token::Operator(Operator::ClosingParanthesis),
-                Token::Eof
-            ],
-            result
+            Token::Operator(Operator::OpenParanthesis),
+            lexer.tokenize().unwrap()
         );
+        assert_eq!(Token::Word("usage".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("name".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("cores".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Operator(Operator::Dot), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("id".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(
+            Token::Operator(Operator::ClosingParanthesis),
+            lexer.tokenize().unwrap()
+        );
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -560,45 +534,65 @@ mod tests {
         let query = "GET cpu(usage, name, cores.id) WHERE usage > 90 AND name = 'blabla' OR ratio <= 60.5% SORT BY id FOR EVERY 10 SECONDS";
         let mut lexer = Lexer::new(query).unwrap();
 
-        let result = lexer.tokenize().unwrap();
-
+        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
         assert_eq!(
-            vec![
-                Token::Keyword(Keyword::Get),
-                Token::Word("cpu".to_string()),
-                Token::Operator(Operator::OpenParanthesis),
-                Token::Word("usage".to_string()),
-                Token::Operator(Operator::Comma),
-                Token::Word("name".to_string()),
-                Token::Operator(Operator::Comma),
-                Token::Word("cores".to_string()),
-                Token::Operator(Operator::Dot),
-                Token::Word("id".to_string()),
-                Token::Operator(Operator::ClosingParanthesis),
-                Token::Keyword(Keyword::Where),
-                Token::Word("usage".to_string()),
-                Token::Operator(Operator::BiggerThan),
-                Token::Integer(90),
-                Token::Keyword(Keyword::And),
-                Token::Word("name".to_string()),
-                Token::Operator(Operator::Equals),
-                Token::String("blabla".to_string()),
-                Token::Keyword(Keyword::Or),
-                Token::Word("ratio".to_string()),
-                Token::Operator(Operator::LessOrEqual),
-                Token::Double(60.5),
-                Token::Operator(Operator::Percent),
-                Token::Keyword(Keyword::Sort),
-                Token::Keyword(Keyword::By),
-                Token::Word("id".to_string()),
-                Token::Keyword(Keyword::For),
-                Token::Keyword(Keyword::Every),
-                Token::Integer(10),
-                Token::Keyword(Keyword::Seconds),
-                Token::Eof
-            ],
-            result
+            Token::Operator(Operator::OpenParanthesis),
+            lexer.tokenize().unwrap()
         );
+        assert_eq!(Token::Word("usage".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("name".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("cores".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Operator(Operator::Dot), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("id".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(
+            Token::Operator(Operator::ClosingParanthesis),
+            lexer.tokenize().unwrap()
+        );
+        assert_eq!(Token::Keyword(Keyword::Where), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("usage".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(
+            Token::Operator(Operator::BiggerThan),
+            lexer.tokenize().unwrap()
+        );
+        assert_eq!(Token::Integer(90), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::And), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("name".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Operator(Operator::Equals), lexer.tokenize().unwrap());
+        assert_eq!(
+            Token::String("blabla".to_string()),
+            lexer.tokenize().unwrap()
+        );
+        assert_eq!(Token::Keyword(Keyword::Or), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("ratio".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(
+            Token::Operator(Operator::LessOrEqual),
+            lexer.tokenize().unwrap()
+        );
+        assert_eq!(Token::Double(60.5), lexer.tokenize().unwrap());
+        assert_eq!(
+            Token::Operator(Operator::Percent),
+            lexer.tokenize().unwrap()
+        );
+        assert_eq!(Token::Keyword(Keyword::Sort), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::By), lexer.tokenize().unwrap());
+        assert_eq!(Token::Word("id".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::For), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::Every), lexer.tokenize().unwrap());
+        assert_eq!(Token::Integer(10), lexer.tokenize().unwrap());
+        assert_eq!(Token::Keyword(Keyword::Seconds), lexer.tokenize().unwrap());
+        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+    }
+
+    #[test]
+    fn test_iterator() {
+        let query = "123.456";
+        let mut lexer = Lexer::new(query).unwrap();
+
+        assert_eq!(true, lexer.next().is_some());
+        assert_eq!(false, lexer.next().is_some());
     }
 
     // ----- MACRO BASED TESTS -----
@@ -610,9 +604,8 @@ mod tests {
                 let query = $txt;
                 let mut lexer = Lexer::new(query).unwrap();
 
-                let result = lexer.tokenize().unwrap();
-
-                assert_eq!(vec![Token::Keyword($expected), Token::Eof], result);
+                assert_eq!(Token::Keyword($expected), lexer.tokenize().unwrap());
+                assert_eq!(Token::Eof, lexer.tokenize().unwrap());
             }
         )*
     };
@@ -626,9 +619,8 @@ mod tests {
                 let query = $txt;
                 let mut lexer = Lexer::new(query).unwrap();
 
-                let result = lexer.tokenize().unwrap();
-
-                assert_eq!(vec![Token::Operator($expected), Token::Eof], result);
+                assert_eq!(Token::Operator($expected), lexer.tokenize().unwrap());
+                assert_eq!(Token::Eof, lexer.tokenize().unwrap());
             }
         )*
     };
