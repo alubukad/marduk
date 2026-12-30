@@ -1,3 +1,5 @@
+use std::{borrow::Cow, str::Chars};
+
 use phf::{Set, phf_set};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -35,11 +37,11 @@ pub enum Operator {
 }
 
 #[derive(Debug, PartialEq)]
-pub enum Token {
+pub enum TokenKind<'a> {
     Keyword(Keyword),
-    Word(String),
+    Word(Cow<'a, str>),
     Operator(Operator),
-    String(String),
+    String(Cow<'a, str>),
     Integer(i32),
     Double(f32),
     Eof,
@@ -70,217 +72,232 @@ const MQL_OPERATORS: Set<char> = phf_set! {
     '%',
 };
 
-pub struct Lexer {
-    chars: Vec<char>,
-    text_len: usize,
-    offset: usize,
+pub struct Lexer<'a> {
+    input: &'a str,
+    chars: Chars<'a>,
     skipped_chars: Vec<char>,
 }
 
-impl Lexer {
-    pub fn new(text: &'static str) -> Result<Self, LexerError> {
-        let chars = text.chars().into_iter().collect();
+impl<'a> Lexer<'a> {
+    pub fn new(input: &'a str) -> Result<Self, LexerError> {
 
         Ok(Self {
-            chars,
-            text_len: text.len(),
-            offset: 0,
+            input,
+            chars: input.chars(),
             skipped_chars: vec![' ', '\n'],
         })
     }
 
-    pub fn tokenize(&mut self) -> Result<Token, LexerError> {
-        while self.offset < self.text_len {
-            let ch = self.chars[self.offset];
+    pub fn tokenize(&mut self) -> Result<TokenKind<'a>, LexerError> {
+        while self.pos() < self.input_len() {
+            let ch = self.peek().unwrap();
             // If the character is empty space then skip it.
             if ch == ' ' || ch == '\n' {
-                self.offset += 1;
+                self.advance();
                 continue;
             }
 
-            let token = match self.chars[self.offset] {
+            let token = match self.peek().unwrap() {
                 '.' | '(' | ')' | '=' | ',' | '%' => self.parse_operator()?,
                 '>' | '<' => self.parse_less_or_bigger_than_operator()?,
                 '-' => self.parse_dash_operator_or_number()?,
                 '"' | '\'' => self.parse_string()?,
                 '0'..='9' => self.parse_number_token()?,
                 'a'..='z' | 'A'..='Z' => self.parse_word_or_keyword(),
-                _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
+                _ => return Err(LexerError::UnexpectedCharacter(self.pos())),
             };
 
             return Ok(token);
         }
 
         // Return Eof token at the end to indicate the end of token generation.
-        Ok(Token::Eof)
+        Ok(TokenKind::Eof)
     }
 
-    fn parse_word_or_keyword(&mut self) -> Token {
-        let mut word_chs = Vec::with_capacity(20);
+    #[inline]
+    fn input_len(&self) -> usize {
+        self.input.len()
+    }
 
-        while self.offset < self.text_len
-            && !MQL_OPERATORS.contains(&self.chars[self.offset])
-            && !self.skipped_chars.contains(&self.chars[self.offset])
+    #[inline]
+    fn pos(&self) -> usize {
+        self.input.len() - self.chars.as_str().len()
+    }
+
+    fn peek(&self) -> Option<char> {
+        self.chars.clone().next()
+    }
+
+    fn peek_next(&self) -> Option<char> {
+        let mut iter = self.chars.clone();
+        iter.next();
+
+        iter.next()
+    }
+
+    fn advance(&mut self) -> Option<char> {
+        self.chars.next()
+    }
+
+    fn parse_word_or_keyword(&mut self) -> TokenKind<'a> {
+        let word_start_idx = self.pos();
+
+        while self.pos() < self.input_len()
+            && !MQL_OPERATORS.contains(&self.peek().unwrap())
+            && !self.skipped_chars.contains(&self.peek().unwrap())
         {
-            word_chs.push(self.chars[self.offset]);
-            self.offset += 1;
+            self.advance();
         }
 
-        let word: String = word_chs.iter().collect();
+        let word: &'a str = &self.input[word_start_idx..self.pos()];
 
         // Check if the word is a keyword or not
         let token = match word.to_lowercase().as_str() {
-            "get" => Token::Keyword(Keyword::Get),
-            "where" => Token::Keyword(Keyword::Where),
-            "and" => Token::Keyword(Keyword::And),
-            "or" => Token::Keyword(Keyword::Or),
-            "not" => Token::Keyword(Keyword::Not),
-            "sort" => Token::Keyword(Keyword::Sort),
-            "by" => Token::Keyword(Keyword::By),
-            "for" => Token::Keyword(Keyword::For),
-            "every" => Token::Keyword(Keyword::Every),
-            "seconds" => Token::Keyword(Keyword::Seconds),
-            "minutes" => Token::Keyword(Keyword::Minutes),
-            "hours" => Token::Keyword(Keyword::Hours),
-            "days" => Token::Keyword(Keyword::Days),
-            "months" => Token::Keyword(Keyword::Months),
-            "years" => Token::Keyword(Keyword::Years),
-            _ => Token::Word(word),
+            "get" => TokenKind::Keyword(Keyword::Get),
+            "where" => TokenKind::Keyword(Keyword::Where),
+            "and" => TokenKind::Keyword(Keyword::And),
+            "or" => TokenKind::Keyword(Keyword::Or),
+            "not" => TokenKind::Keyword(Keyword::Not),
+            "sort" => TokenKind::Keyword(Keyword::Sort),
+            "by" => TokenKind::Keyword(Keyword::By),
+            "for" => TokenKind::Keyword(Keyword::For),
+            "every" => TokenKind::Keyword(Keyword::Every),
+            "seconds" => TokenKind::Keyword(Keyword::Seconds),
+            "minutes" => TokenKind::Keyword(Keyword::Minutes),
+            "hours" => TokenKind::Keyword(Keyword::Hours),
+            "days" => TokenKind::Keyword(Keyword::Days),
+            "months" => TokenKind::Keyword(Keyword::Months),
+            "years" => TokenKind::Keyword(Keyword::Years),
+            _ => TokenKind::Word(Cow::from(word)),
         };
 
         token
     }
 
-    fn parse_operator(&mut self) -> Result<Token, LexerError> {
-        let token = match self.chars[self.offset] {
-            '.' => Token::Operator(Operator::Dot),
-            '(' => Token::Operator(Operator::OpenParanthesis),
-            ')' => Token::Operator(Operator::ClosingParanthesis),
-            '=' => Token::Operator(Operator::Equals),
-            '>' => Token::Operator(Operator::BiggerThan),
-            ',' => Token::Operator(Operator::Comma),
-            '-' => Token::Operator(Operator::Dash),
-            '<' => Token::Operator(Operator::LessThan),
-            '%' => Token::Operator(Operator::Percent),
-            //TODO: Add LessOrEqual and BiggerOrEqual operators
-            _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
+    fn parse_operator(&mut self) -> Result<TokenKind<'a>, LexerError> {
+        let token = match self.peek().unwrap() {
+            '.' => TokenKind::Operator(Operator::Dot),
+            '(' => TokenKind::Operator(Operator::OpenParanthesis),
+            ')' => TokenKind::Operator(Operator::ClosingParanthesis),
+            '=' => TokenKind::Operator(Operator::Equals),
+            '>' => TokenKind::Operator(Operator::BiggerThan),
+            ',' => TokenKind::Operator(Operator::Comma),
+            '-' => TokenKind::Operator(Operator::Dash),
+            '<' => TokenKind::Operator(Operator::LessThan),
+            '%' => TokenKind::Operator(Operator::Percent),
+            _ => return Err(LexerError::UnexpectedCharacter(self.pos())),
         };
 
-        self.offset += 1;
+        self.advance();
 
         Ok(token)
     }
 
-    fn parse_less_or_bigger_than_operator(&mut self) -> Result<Token, LexerError> {
-        let op_ch = self.chars[self.offset];
+    fn parse_less_or_bigger_than_operator(&mut self) -> Result<TokenKind<'a>, LexerError> {
+        let op_ch = self.peek().unwrap();
 
-        if self.offset < self.text_len - 1 && self.chars[self.offset + 1] == '=' {
+        if self.pos() < self.input_len() - 1 && self.peek_next().unwrap() == '=' {
             let op_token = match op_ch {
-                '>' => Token::Operator(Operator::BiggerOrEqual),
-                '<' => Token::Operator(Operator::LessOrEqual),
-                _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
+                '>' => TokenKind::Operator(Operator::BiggerOrEqual),
+                '<' => TokenKind::Operator(Operator::LessOrEqual),
+                _ => return Err(LexerError::UnexpectedCharacter(self.pos())),
             };
 
-            self.offset += 2;
+            self.advance();
+            self.advance();
 
             Ok(op_token)
         } else {
             let op_token = match op_ch {
-                '>' => Token::Operator(Operator::BiggerThan),
-                '<' => Token::Operator(Operator::LessThan),
-                _ => return Err(LexerError::UnexpectedCharacter(self.offset)),
+                '>' => TokenKind::Operator(Operator::BiggerThan),
+                '<' => TokenKind::Operator(Operator::LessThan),
+                _ => return Err(LexerError::UnexpectedCharacter(self.pos())),
             };
-            self.offset += 1;
+            self.advance();
 
             Ok(op_token)
         }
     }
 
-    fn parse_string(&mut self) -> Result<Token, LexerError> {
-        let string_ch = self.chars[self.offset];
-        //The first character we will read is either " or ' so skip it.
-        self.offset += 1;
-        let mut string_chs = Vec::with_capacity(30);
+    fn parse_string(&mut self) -> Result<TokenKind<'a>, LexerError> {
+        let string_ch = self.advance().unwrap();
+        let string_start_idx = self.pos();
         let mut string_closed = false;
 
-        while self.offset < self.text_len {
-            if self.chars[self.offset] == string_ch {
+        while self.pos() < self.input_len() {
+            if self.peek().unwrap() == string_ch {
                 string_closed = true;
-                self.offset += 1;
+                self.advance();
 
                 break;
             }
-            string_chs.push(self.chars[self.offset]);
-
-            self.offset += 1;
+            self.advance();
         }
 
         if string_closed {
-            let string: String = string_chs.iter().collect();
-            return Ok(Token::String(string));
+            let string: &'a str = &self.input[string_start_idx..self.pos() - 1];
+            return Ok(TokenKind::String(Cow::from(string)));
         } else {
             return Err(LexerError::UnclosedString);
         }
     }
 
-    fn parse_dash_operator_or_number(&mut self) -> Result<Token, LexerError> {
-        if self.offset < self.text_len - 1
-            && self.chars[self.offset + 1] >= '0'
-            && self.chars[self.offset + 1] <= '9'
+    fn parse_dash_operator_or_number(&mut self) -> Result<TokenKind<'a>, LexerError> {
+        if self.pos() < self.input_len() - 1
+            && self.peek_next().unwrap() >= '0'
+            && self.peek_next().unwrap() <= '9'
         {
             //The current character is "-" so we should skip it to parse the number.
-            self.offset += 1;
+            self.advance();
 
             self.parse_number_variant().map(|variant| match variant {
-                NumberVariant::Integer(int) => Token::Integer(-int),
-                NumberVariant::Double(double) => Token::Double(-double),
+                NumberVariant::Integer(int) => TokenKind::Integer(-int),
+                NumberVariant::Double(double) => TokenKind::Double(-double),
             })
         } else {
-            self.offset += 1;
-            Ok(Token::Operator(Operator::Dash))
+            self.advance();
+            Ok(TokenKind::Operator(Operator::Dash))
         }
     }
 
-    fn parse_number_token(&mut self) -> Result<Token, LexerError> {
+    fn parse_number_token(&mut self) -> Result<TokenKind<'a>, LexerError> {
         self.parse_number_variant().map(|variant| match variant {
-            NumberVariant::Integer(int) => Token::Integer(int),
-            NumberVariant::Double(double) => Token::Double(double),
+            NumberVariant::Integer(int) => TokenKind::Integer(int),
+            NumberVariant::Double(double) => TokenKind::Double(double),
         })
     }
 
     fn parse_number_variant(&mut self) -> Result<NumberVariant, LexerError> {
-        let mut number_chs = Vec::with_capacity(10);
+        let number_start_idx = self.pos();
         let mut floating_point_number = false;
 
-        while self.offset < self.text_len && !self.skipped_chars.contains(&self.chars[self.offset])
+        while self.pos() < self.input_len() && !self.skipped_chars.contains(&self.peek().unwrap())
         {
-            let ch = self.chars[self.offset];
+            let ch = self.peek().unwrap();
 
             if ch == '.' && floating_point_number {
-                return Err(LexerError::InvalidFloatingPointNumber(self.offset));
+                return Err(LexerError::InvalidFloatingPointNumber(self.pos()));
             }
 
             if ch == '.' {
                 floating_point_number = true;
-                number_chs.push('.');
-                self.offset += 1;
+                self.advance();
 
                 continue;
             }
 
-            if MQL_OPERATORS.contains(&self.chars[self.offset]) {
+            if MQL_OPERATORS.contains(&self.peek().unwrap()) {
                 break;
             }
 
             if ch >= '0' && ch <= '9' {
-                number_chs.push(ch);
-                self.offset += 1;
+                self.advance();
             } else {
-                return Err(LexerError::UnexpectedCharacter(self.offset));
+                return Err(LexerError::UnexpectedCharacter(self.pos()));
             }
         }
 
-        let num_str: String = number_chs.iter().collect();
+        let num_str: &'a str = &self.input[number_start_idx..self.pos()];
 
         if floating_point_number {
             num_str
@@ -296,13 +313,13 @@ impl Lexer {
     }
 }
 
-impl Iterator for Lexer {
-    type Item = Result<Token, LexerError>;
+impl<'a> Iterator for Lexer<'a> {
+    type Item = Result<TokenKind<'a>, LexerError>;
 
     fn next(&mut self) -> Option<Self::Item> {
         let token_result = self.tokenize();
 
-        if let Ok(Token::Eof) = token_result {
+        if let Ok(TokenKind::Eof) = token_result {
             None
         } else {
             Some(token_result)
@@ -321,7 +338,7 @@ mod tests {
 
         let result = lexer.tokenize().unwrap();
 
-        assert_eq!(Token::Eof, result);
+        assert_eq!(TokenKind::Eof, result);
     }
 
     #[test]
@@ -331,7 +348,7 @@ mod tests {
 
         let result = lexer.tokenize().unwrap();
 
-        assert_eq!(Token::Eof, result);
+        assert_eq!(TokenKind::Eof, result);
     }
 
     #[test]
@@ -340,10 +357,10 @@ mod tests {
         let mut lexer = Lexer::new(query).unwrap();
 
         assert_eq!(
-            Token::String("hello world".to_string()),
+            TokenKind::String(Cow::from("hello world")),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -352,10 +369,10 @@ mod tests {
         let mut lexer = Lexer::new(query).unwrap();
 
         assert_eq!(
-            Token::String("hello\nworld".to_string()),
+            TokenKind::String(Cow::from("hello\nworld")),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -363,8 +380,8 @@ mod tests {
         let query = "123";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Integer(123), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Integer(123), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -372,8 +389,8 @@ mod tests {
         let query = "-123";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Integer(-123), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Integer(-123), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -411,8 +428,8 @@ mod tests {
         let query = "123.456";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Double(123.456), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Double(123.456), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -440,8 +457,8 @@ mod tests {
         let query = "-123.456";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Double(-123.456), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Double(-123.456), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -450,14 +467,14 @@ mod tests {
         let mut lexer = Lexer::new(query).unwrap();
 
         assert_eq!(
-            Token::String("hello world".to_string()),
+            TokenKind::String(Cow::from("hello world")),
             lexer.tokenize().unwrap()
         );
         assert_eq!(
-            Token::String("hello world".to_string()),
+            TokenKind::String(Cow::from("hello world")),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -465,9 +482,9 @@ mod tests {
         let query = "GET\ncpu\n";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("cpu")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -475,11 +492,11 @@ mod tests {
         let query = "GET where and not";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::Where), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::And), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::Not), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Where), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::And), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Not), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -487,11 +504,11 @@ mod tests {
         let query = "    GET    where and  not    ";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::Where), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::And), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::Not), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Where), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::And), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Not), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -499,9 +516,9 @@ mod tests {
         let query = "GET cpu";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("cpu")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -509,24 +526,24 @@ mod tests {
         let query = "GET cpu(usage, name, cores.id)";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("cpu")), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::Operator(Operator::OpenParanthesis),
+            TokenKind::Operator(Operator::OpenParanthesis),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Word("usage".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("name".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("cores".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Operator(Operator::Dot), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("id".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("usage")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("name")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("cores")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Operator(Operator::Dot), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("id")), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::Operator(Operator::ClosingParanthesis),
+            TokenKind::Operator(Operator::ClosingParanthesis),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -534,56 +551,56 @@ mod tests {
         let query = "GET cpu(usage, name, cores.id) WHERE usage > 90 AND name = 'blabla' OR ratio <= 60.5% SORT BY id FOR EVERY 10 SECONDS";
         let mut lexer = Lexer::new(query).unwrap();
 
-        assert_eq!(Token::Keyword(Keyword::Get), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("cpu".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Get), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("cpu")), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::Operator(Operator::OpenParanthesis),
+            TokenKind::Operator(Operator::OpenParanthesis),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Word("usage".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("name".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Operator(Operator::Comma), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("cores".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Operator(Operator::Dot), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("id".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("usage")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("name")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Operator(Operator::Comma), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("cores")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Operator(Operator::Dot), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("id")), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::Operator(Operator::ClosingParanthesis),
+            TokenKind::Operator(Operator::ClosingParanthesis),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Keyword(Keyword::Where), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("usage".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Where), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("usage")), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::Operator(Operator::BiggerThan),
+            TokenKind::Operator(Operator::BiggerThan),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Integer(90), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::And), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("name".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Operator(Operator::Equals), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Integer(90), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::And), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("name")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Operator(Operator::Equals), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::String("blabla".to_string()),
+            TokenKind::String(Cow::from("blabla")),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Keyword(Keyword::Or), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("ratio".to_string()), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Or), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("ratio")), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::Operator(Operator::LessOrEqual),
+            TokenKind::Operator(Operator::LessOrEqual),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Double(60.5), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Double(60.5), lexer.tokenize().unwrap());
         assert_eq!(
-            Token::Operator(Operator::Percent),
+            TokenKind::Operator(Operator::Percent),
             lexer.tokenize().unwrap()
         );
-        assert_eq!(Token::Keyword(Keyword::Sort), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::By), lexer.tokenize().unwrap());
-        assert_eq!(Token::Word("id".to_string()), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::For), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::Every), lexer.tokenize().unwrap());
-        assert_eq!(Token::Integer(10), lexer.tokenize().unwrap());
-        assert_eq!(Token::Keyword(Keyword::Seconds), lexer.tokenize().unwrap());
-        assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Sort), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::By), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Word(Cow::from("id")), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::For), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Every), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Integer(10), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Keyword(Keyword::Seconds), lexer.tokenize().unwrap());
+        assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
     }
 
     #[test]
@@ -604,8 +621,8 @@ mod tests {
                 let query = $txt;
                 let mut lexer = Lexer::new(query).unwrap();
 
-                assert_eq!(Token::Keyword($expected), lexer.tokenize().unwrap());
-                assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+                assert_eq!(TokenKind::Keyword($expected), lexer.tokenize().unwrap());
+                assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
             }
         )*
     };
@@ -619,8 +636,8 @@ mod tests {
                 let query = $txt;
                 let mut lexer = Lexer::new(query).unwrap();
 
-                assert_eq!(Token::Operator($expected), lexer.tokenize().unwrap());
-                assert_eq!(Token::Eof, lexer.tokenize().unwrap());
+                assert_eq!(TokenKind::Operator($expected), lexer.tokenize().unwrap());
+                assert_eq!(TokenKind::Eof, lexer.tokenize().unwrap());
             }
         )*
     };
