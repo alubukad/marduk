@@ -21,6 +21,42 @@ pub enum Keyword {
     Years,
 }
 
+impl Keyword {
+
+    pub fn from_word<'a>(s: &'a str) -> Option<Keyword> {
+        // Fast reject: longest keyword is 7 bytes ("seconds", "minutes")
+        if s.len() > 7 || !s.is_ascii() {
+            return None;
+        }
+
+        let mut buf = [0u8; 7];
+
+        for (dst, src) in buf.iter_mut().zip(s.bytes()) {
+            *dst = src.to_ascii_lowercase();
+        }
+
+        match &buf[..s.len()] {
+            b"get" => Some(Self::Get),
+            b"where" => Some(Self::Where),
+            b"and" => Some(Self::And),
+            b"or" => Some(Self::Or),
+            b"not" => Some(Self::Not),
+            b"sort" => Some(Self::Sort),
+            b"by" => Some(Self::By),
+            b"for" => Some(Self::For),
+            b"every" => Some(Self::Every),
+            b"seconds" => Some(Self::Seconds),
+            b"minutes" => Some(Self::Minutes),
+            b"hours" => Some(Self::Hours),
+            b"days" => Some(Self::Days),
+            b"months" => Some(Self::Months),
+            b"years" => Some(Self::Years),
+            _ => None,
+        } 
+    }
+
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Operator {
     OpenParanthesis,
@@ -123,26 +159,9 @@ impl<'a> Lexer<'a> {
         let word: &'a str = &self.input[word_start_idx..self.pos()];
 
         // Check if the word is a keyword or not
-        let token = match word.to_lowercase().as_str() {
-            "get" => TokenKind::Keyword(Keyword::Get),
-            "where" => TokenKind::Keyword(Keyword::Where),
-            "and" => TokenKind::Keyword(Keyword::And),
-            "or" => TokenKind::Keyword(Keyword::Or),
-            "not" => TokenKind::Keyword(Keyword::Not),
-            "sort" => TokenKind::Keyword(Keyword::Sort),
-            "by" => TokenKind::Keyword(Keyword::By),
-            "for" => TokenKind::Keyword(Keyword::For),
-            "every" => TokenKind::Keyword(Keyword::Every),
-            "seconds" => TokenKind::Keyword(Keyword::Seconds),
-            "minutes" => TokenKind::Keyword(Keyword::Minutes),
-            "hours" => TokenKind::Keyword(Keyword::Hours),
-            "days" => TokenKind::Keyword(Keyword::Days),
-            "months" => TokenKind::Keyword(Keyword::Months),
-            "years" => TokenKind::Keyword(Keyword::Years),
-            _ => TokenKind::Word(Cow::from(word)),
-        };
-
-        token
+        Keyword::from_word(word)
+            .map(|keyword| TokenKind::Keyword(keyword))
+            .unwrap_or(TokenKind::Word(Cow::from(word)))
     }
 
     fn parse_operator(&mut self, op_ch: char) -> Result<TokenKind<'a>, LexerError> {
@@ -290,6 +309,10 @@ impl<'a> Lexer<'a> {
                 .map(|num| NumberVariant::Integer(num))
                 .map_err(|_| LexerError::ParsingError)
         }
+    }
+
+    fn eat_while(&mut self, predicate: impl FnMut(char) -> bool) {
+
     }
 
     #[inline]
@@ -675,12 +698,13 @@ mod tests {
 
     #[test]
     fn test_iterator() {
-        let query = "123.456";
-        let mut lexer = Lexer::new(query).unwrap();
+        let mut lexer = Lexer::new("123.456").unwrap();
 
-        assert_eq!(true, lexer.next().is_some());
-        assert_eq!(false, lexer.next().is_some());
+        assert_eq!(lexer.next(), Some(Ok(TokenKind::Float(123.456))));
+        assert_eq!(lexer.next(), None);
+        assert_eq!(lexer.next(), None); // verify fused behavior at EOF
     }
+
 
     // ----- MACRO BASED TESTS -----
     macro_rules! keyword_tests {
